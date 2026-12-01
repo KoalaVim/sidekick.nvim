@@ -78,6 +78,14 @@ describe("herdr-app backend", function()
     assert.are.same({ terminal = "t2", text = "hello" }, vim.json.decode(cmd[4]))
   end)
 
+  it("wraps the tool in env only to unset a variable", function()
+    local s = setmetatable({ tool = { name = "x", cmd = { "x" }, config = {}, env = { FOO = false, BAR = "1" } } }, HerdrApp)
+    local argv, env = s:argv()
+    assert.are.same({ "/usr/bin/env", "-u", "FOO", "x" }, argv)
+    assert.are.equal("1", env.BAR)
+    assert.is_nil(env.FOO)
+  end)
+
   it("splits Neovim's pane with the tool's env", function()
     local s = setmetatable({ cwd = "/repo", tool = { name = "claude", cmd = { "claude" }, config = {} } }, HerdrApp)
     s.external = true
@@ -103,11 +111,10 @@ describe("herdr-app backend", function()
     end
     assert.are.equal("p1", split.pane)
     assert.are.equal("/repo", split.folder)
-    assert.are.equal("/usr/bin/env", split.argv[1])
-    assert.are.equal("claude", split.argv[#split.argv])
-    local labelled = vim.tbl_filter(function(cmd)
-      return cmd[1] == "hc" and cmd[2] == "label"
-    end, start)
-    assert.are.same({ "hc", "label", "t9", "sidekick.host=t1" }, labelled[1])
+    -- the tool runs directly, so herdr-core names the terminal's program after it
+    assert.are.equal(1, #split.argv)
+    assert.are.equal("claude", vim.fs.basename(split.argv[1]))
+    assert.are.equal(vim.env.PATH, split.env.PATH)
+    assert.are.same({ ["sidekick.host"] = "t1" }, split.labels)
   end)
 end)
