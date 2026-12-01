@@ -98,9 +98,12 @@ function M:init()
   self.priority = self.external and 10 or 50
 end
 
---- The agent's argv. The core runs it without a shell, so Neovim's PATH goes along for the
---- tool to be found, and `env` sets what the tool needs to reach this Neovim.
----@return string[]
+--- The agent's argv and env. The core runs argv without a shell, so argv[0] is resolved
+--- here, and herdr-core names the terminal's program after it (which `sessions()` maps
+--- back to the tool). The env carries Neovim's PATH and what the tool needs to reach
+--- this Neovim. The core can only add variables, so one a tool unsets (`false`) needs
+--- an `env -u` wrapper.
+---@return string[] argv, table<string, string> env
 function M:argv()
   ---@type table<string, string|false>
   local env = { NVIM = vim.v.servername, SIDEKICK_NVIM = vim.v.progpath, PATH = vim.env.PATH }
@@ -111,19 +114,20 @@ function M:argv()
   end
   env = vim.tbl_extend("force", env, self.tool.config.env or {}, self.tool.env or {})
 
-  local ret = { "/usr/bin/env" }
-  -- `env` stops reading options at the first assignment, so every `-u` goes first
-  local set = {} ---@type string[]
+  local set, unset = {}, {} ---@type table<string, string>, string[]
   for key, value in pairs(env) do
     if value == false then
-      vim.list_extend(ret, { "-u", key })
+      vim.list_extend(unset, { "-u", key })
     else
-      set[#set + 1] = ("%s=%s"):format(key, tostring(value))
+      set[key] = tostring(value)
     end
   end
-  vim.list_extend(ret, set)
-  vim.list_extend(ret, self.tool.cmd)
-  return ret
+  local cmd = vim.deepcopy(self.tool.cmd)
+  cmd[1] = vim.fn.exepath(cmd[1]) ~= "" and vim.fn.exepath(cmd[1]) or cmd[1]
+  if #unset > 0 then
+    cmd = vim.list_extend(vim.list_extend({ "/usr/bin/env" }, unset), cmd)
+  end
+  return cmd, set
 end
 
 --- A terminal outlives its Neovim. Publish the current endpoint separately from the
@@ -146,13 +150,6 @@ function M:publish_editor_host()
   assert(vim.uv.fs_rename(tmp, path))
 end
 
---- Mark the agent's terminal as started from this Neovim.
-function M:label_host()
-  if self.hc_terminal and vim.env.HC_TERMINAL_ID then
-    Util.exec({ "hc", "label", self.hc_terminal, HOST_LABEL .. "=" .. vim.env.HC_TERMINAL_ID }, { notify = false })
-  end
-end
-
 ---@return sidekick.cli.terminal.Cmd?
 function M:start()
   if not self.external then
@@ -166,17 +163,26 @@ function M:start()
     return
   end
 
+  local argv, env = self:argv()
+  -- the label marks the agent as started from this Neovim
+  local labels = { [HOST_LABEL] = vim.env.HC_TERMINAL_ID }
   local reply ---@type table?
   if Config.cli.mux.create == "split" then
     reply = M.app("pane.split", {
       direction = Config.cli.mux.split.vertical and "right" or "down",
       -- split the pane running Neovim, not whatever pane happens to be focused
       pane = M.pane_of(vim.env.HC_TERMINAL_ID),
-      argv = self:argv(),
+      argv = argv,
+      env = env,
+      labels = labels,
       folder = self.cwd,
     }, { notify = true })
   else
-    reply = M.app("terminal.open", { argv = self:argv(), folder = self.cwd, name = self.tool.name }, { notify = true })
+    reply = M.app(
+      "terminal.open",
+      { argv = argv, env = env, labels = labels, folder = self.cwd, name = self.tool.name },
+      { notify = true }
+    )
   end
   local terminal = reply and not reply.error and reply.terminal
   if type(terminal) ~= "string" or terminal == "" then
@@ -188,7 +194,6 @@ function M:start()
   self.herdr_app_owned = true
   self.id = "herdr-app:" .. terminal
   self.started = true
-  self:label_host()
   self:publish_editor_host()
 
   Util.info(
