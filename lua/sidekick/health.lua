@@ -66,10 +66,12 @@ function M.check()
     ok("Terminal multiplexer integration is disabled")
   end
 
-  for _, mux in ipairs({ "tmux", "zellij", "herdr", "rex" }) do
+  local exes = { tmux = "tmux", zellij = "zellij", herdr = "herdr", herdr_app = "herdr-app", rex = "rex" }
+  for _, backend in ipairs({ "tmux", "zellij", "herdr", "herdr_app", "rex" }) do
+    local mux = exes[backend]
     if vim.fn.executable(mux) == 1 then
       ok("`" .. mux .. "` is installed")
-    elseif mux == Config.cli.mux.backend then
+    elseif backend == Config.cli.mux.backend then
       error("Multiplexer backend `" .. mux .. "` is not installed")
     else
       ok("`" .. mux .. "` is not installed, but it's not the configured backend")

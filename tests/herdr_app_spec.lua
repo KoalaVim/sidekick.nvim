@@ -1,0 +1,113 @@
+local Config = require("sidekick.config")
+local HerdrApp = require("sidekick.cli.session.herdr_app")
+local Util = require("sidekick.util")
+
+describe("herdr-app backend", function()
+  local exec, tools, mux, term, calls
+  local app_ls = {
+    spaces = { {
+      tabs = {
+        { id = "tab1", terminals = { { terminal = "t1", pane = "p1" }, { terminal = "t2", pane = "p2" } } },
+        { id = "tab2", terminals = { { terminal = "t3", pane = "p3" } } },
+      },
+    } },
+  }
+  local hc_ls = {
+    terminals = {
+      { address = "t1", agent = "kv", state = "live" },
+      { address = "t2", agent = "claude-code", cwd = "/repo", state = "live", status = "working" },
+      { address = "t3", agent = "claude-code", cwd = "/other", state = "live", status = "done" },
+      { address = "t4", agent = "zsh", state = "live" },
+    },
+  }
+
+  before_each(function()
+    exec, tools, mux, term = Util.exec, Config.tools, Config.cli.mux, vim.env.HC_TERMINAL_ID
+    Config.cli.mux = { create = "split", split = { vertical = true }, dump = 10 }
+    vim.env.HC_TERMINAL_ID = "t1"
+    Config.tools = function()
+      return { claude = {} }
+    end
+    calls = {}
+    Util.exec = function(cmd)
+      calls[#calls + 1] = cmd
+      if cmd[1] == "herdr-app" and cmd[2] == "ls" then
+        return true, vim.json.encode(app_ls)
+      end
+      if cmd[1] == "hc" and cmd[2] == "ls" then
+        if cmd[4] == "--label" then
+          return true, vim.json.encode({ terminals = { { address = "t2" } } })
+        end
+        return true, vim.json.encode(hc_ls)
+      end
+      if cmd[1] == "herdr-app" and cmd[2] == "do" then
+        return true, vim.json.encode({ ok = true })
+      end
+      return true, "{}"
+    end
+  end)
+  after_each(function()
+    Util.exec, Config.tools = exec, tools
+    Config.cli.mux, vim.env.HC_TERMINAL_ID = mux, term
+  end)
+
+  it("lists agents in Neovim's tab for split", function()
+    local sessions = HerdrApp.sessions()
+    assert.are.equal(1, #sessions)
+    local s = sessions[1]
+    assert.are.equal("herdr-app:t2", s.id)
+    assert.are.equal("claude", s.tool)
+    assert.are.equal("t2", s.hc_terminal)
+    assert.are.equal("working", s.status)
+    assert.is_true(s.herdr_app_owned)
+  end)
+
+  it("lists agents in every tab for window", function()
+    Config.cli.mux.create = "window"
+    local sessions = HerdrApp.sessions()
+    assert.are.equal(2, #sessions)
+    assert.are.equal("idle", sessions[2].status)
+    assert.is_nil(sessions[2].herdr_app_owned)
+  end)
+
+  it("pastes text without pressing enter", function()
+    local s = setmetatable({ hc_terminal = "t2" }, HerdrApp)
+    s:send("hello")
+    local cmd = calls[#calls]
+    assert.are.same({ "herdr-app", "do", "terminal.send_text" }, { cmd[1], cmd[2], cmd[3] })
+    assert.are.same({ terminal = "t2", text = "hello" }, vim.json.decode(cmd[4]))
+  end)
+
+  it("splits Neovim's pane with the tool's env", function()
+    local s = setmetatable({ cwd = "/repo", tool = { name = "claude", cmd = { "claude" }, config = {} } }, HerdrApp)
+    s.external = true
+    s.publish_editor_host = function() end
+    local start = calls
+    Util.exec = function(cmd)
+      start[#start + 1] = cmd
+      if cmd[2] == "ls" then
+        return true, vim.json.encode(app_ls)
+      end
+      if cmd[3] == "pane.split" then
+        return true, vim.json.encode({ pane = "p9", terminal = "t9" })
+      end
+      return true, "{}"
+    end
+    s:start()
+    assert.are.equal("t9", s.hc_terminal)
+    local split
+    for _, cmd in ipairs(start) do
+      if cmd[3] == "pane.split" then
+        split = vim.json.decode(cmd[4])
+      end
+    end
+    assert.are.equal("p1", split.pane)
+    assert.are.equal("/repo", split.folder)
+    assert.are.equal("/usr/bin/env", split.argv[1])
+    assert.are.equal("claude", split.argv[#split.argv])
+    local labelled = vim.tbl_filter(function(cmd)
+      return cmd[1] == "hc" and cmd[2] == "label"
+    end, start)
+    assert.are.same({ "hc", "label", "t9", "sidekick.host=t1" }, labelled[1])
+  end)
+end)
