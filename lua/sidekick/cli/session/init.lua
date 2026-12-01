@@ -144,10 +144,11 @@ function M.setup()
       M.register(name, require(mod))
     end
   end
-  -- herdr and rex are opt-in: once registered, `sessions()` would list every agent pane
-  -- they detect, including ones the user started outside of sidekick
-  for _, name in ipairs({ "herdr", "rex" }) do
-    if Config.cli.mux.enabled and Config.cli.mux.backend == name and vim.fn.executable(name) == 1 then
+  -- herdr, herdr_app and rex are opt-in: once registered, `sessions()` would list every
+  -- agent pane they detect, including ones the user started outside of sidekick
+  local opt_in = { herdr = "herdr", herdr_app = "herdr-app", rex = "rex" }
+  for name, exe in pairs(opt_in) do
+    if Config.cli.mux.enabled and Config.cli.mux.backend == name and vim.fn.executable(exe) == 1 then
       M.register(name, require("sidekick.cli.session." .. name))
     end
   end
