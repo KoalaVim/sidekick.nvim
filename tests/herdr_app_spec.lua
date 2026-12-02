@@ -70,6 +70,28 @@ describe("herdr-app backend", function()
     assert.is_nil(sessions[2].herdr_app_owned)
   end)
 
+  it("keeps an attached agent from another tab listed", function()
+    local Session = require("sidekick.cli.session")
+    Session._attached["herdr-app:t3"] = { id = "herdr-app:t3" }
+    local ok, sessions = pcall(HerdrApp.sessions)
+    Session._attached["herdr-app:t3"] = nil
+    assert(ok, sessions)
+    assert.are.same({ "herdr-app:t2", "herdr-app:t3" }, vim.tbl_map(function(x)
+      return x.id
+    end, sessions))
+  end)
+
+  it("makes the attaching Neovim the agent's host", function()
+    local s = setmetatable({ hc_terminal = "t3" }, HerdrApp)
+    local published = false
+    s.publish_editor_host = function()
+      published = true
+    end
+    s:attach()
+    assert.is_true(published)
+    assert.are.same({ "hc", "label", "t3", "sidekick.host=t1" }, calls[#calls])
+  end)
+
   it("pastes text without pressing enter", function()
     local s = setmetatable({ hc_terminal = "t2" }, HerdrApp)
     s:send("hello")
@@ -101,7 +123,12 @@ describe("herdr-app backend", function()
       end
       return true, "{}"
     end
+    local editor_proxy = Util.editor_proxy
+    Util.editor_proxy = function()
+      return "/kv/bin/sidekick-editor-proxy-gedit"
+    end
     s:start()
+    Util.editor_proxy = editor_proxy
     assert.are.equal("t9", s.hc_terminal)
     local split
     for _, cmd in ipairs(start) do
@@ -115,6 +142,8 @@ describe("herdr-app backend", function()
     assert.are.equal(1, #split.argv)
     assert.are.equal("claude", vim.fs.basename(split.argv[1]))
     assert.are.equal(vim.env.PATH, split.env.PATH)
-    assert.are.same({ ["sidekick.host"] = "t1" }, split.labels)
+    assert.are.equal("/kv/bin/sidekick-editor-proxy-gedit", split.env.VISUAL)
+    -- marks the agent as started with the proxy, so any Neovim that attaches gets its edits
+    assert.are.same({ ["sidekick.host"] = "t1", ["sidekick.editor"] = "proxy" }, split.labels)
   end)
 end)
