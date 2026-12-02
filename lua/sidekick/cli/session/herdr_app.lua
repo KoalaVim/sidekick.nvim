@@ -14,6 +14,11 @@ M.__index = M
 --- Label on an agent's terminal naming the Neovim terminal that started it. It marks the
 --- terminal as sidekick's and lets the app (the nvim-aware mod) find the Neovim to return to.
 local HOST_LABEL = "sidekick.host"
+--- Label on an agent started with the editor proxy as `$EDITOR` (`sidekick.editor=proxy`):
+--- its prompt edits can open in whichever Neovim attaches. An agent started elsewhere keeps
+--- its own `$EDITOR`.
+local EDITOR_LABEL = "sidekick.editor"
+M.HOST_LABEL, M.EDITOR_LABEL = HOST_LABEL, EDITOR_LABEL
 
 --- herdr-core's agent names mapped to sidekick tool names, where they differ.
 -- stylua: ignore
@@ -75,6 +80,7 @@ function M.pane_of(terminal)
   return entry and entry.pane or nil
 end
 
+--- The sidekick tool for a herdr-core agent kind (`claude-code` -> `claude`), if configured.
 ---@param kind? string
 ---@return string?
 local function tool_of(kind)
@@ -85,6 +91,8 @@ local function tool_of(kind)
   local name = kind_to_tool[kind] or kind
   return tools[name] and name or nil
 end
+
+M.tool_of = tool_of
 
 function M:init()
   if self.started then
@@ -166,6 +174,9 @@ function M:start()
   local argv, env = self:argv()
   -- the label marks the agent as started from this Neovim
   local labels = { [HOST_LABEL] = vim.env.HC_TERMINAL_ID }
+  if env.EDITOR == Util.editor_proxy() and env.EDITOR then
+    labels[EDITOR_LABEL] = "proxy"
+  end
   local reply ---@type table?
   if Config.cli.mux.create == "split" then
     reply = M.app("pane.split", {
@@ -202,10 +213,17 @@ function M:start()
 end
 
 --- The user attaches in the app itself; sidekick drives the terminal from here.
+--- Attaching makes this Neovim the agent's host: its editor requests come here, and the
+--- app's sidekick keys (the nvim-aware mod) return to this Neovim.
 ---@return sidekick.cli.terminal.Cmd?
 function M:attach()
-  if self.hc_terminal then
-    self:publish_editor_host()
+  if not self.hc_terminal then
+    return
+  end
+  self:publish_editor_host()
+  local host = vim.env.HC_TERMINAL_ID
+  if host and host ~= "" and self.hc_terminal ~= host then
+    Util.exec({ "hc", "label", self.hc_terminal, HOST_LABEL .. "=" .. host }, { notify = false })
   end
 end
 
@@ -296,10 +314,15 @@ function M.sessions()
     tab = panes[vim.env.HC_TERMINAL_ID or ""] and panes[vim.env.HC_TERMINAL_ID].tab
   end
 
+  -- an attached session stays listed wherever it lives: an unlisted one is detached
+  local attached = require("sidekick.cli.session")._attached
+
   local ret = {} ---@type sidekick.cli.session.State[]
   for _, t in ipairs(data.terminals or {}) do
     local tool = t.address ~= vim.env.HC_TERMINAL_ID and t.state == "live" and tool_of(t.agent)
-    local in_tab = not panes or (tab and panes[t.address] and panes[t.address].tab == tab)
+    local in_tab = not panes
+      or (tab and panes[t.address] and panes[t.address].tab == tab)
+      or attached["herdr-app:" .. t.address] ~= nil
     if tool and in_tab then
       ret[#ret + 1] = {
         id = "herdr-app:" .. t.address,
