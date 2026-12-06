@@ -92,6 +92,18 @@ describe("herdr-app backend", function()
     assert.are.same({ "hc", "label", "t3", "sidekick.host=t1" }, calls[#calls])
   end)
 
+  it("zooms the agent's pane on, off or as a toggle", function()
+    local s = setmetatable({ hc_terminal = "t2" }, HerdrApp)
+    for enabled, mode in pairs({ [true] = "on", [false] = "off" }) do
+      assert.is_true(s:zoom(enabled))
+      local cmd = calls[#calls]
+      assert.are.same({ "herdr-app", "do", "pane.zoom" }, { cmd[1], cmd[2], cmd[3] })
+      assert.are.same({ pane = "p2", mode = mode }, vim.json.decode(cmd[4]))
+    end
+    assert.is_true(s:zoom())
+    assert.are.same({ pane = "p2", mode = "toggle" }, vim.json.decode(calls[#calls][4]))
+  end)
+
   it("pastes text without pressing enter", function()
     local s = setmetatable({ hc_terminal = "t2" }, HerdrApp)
     s:send("hello")
