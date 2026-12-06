@@ -235,19 +235,19 @@ function M:focus()
   end
 end
 
---- herdr-app's `pane.zoom` toggles, and the zoom state is per window, so only a toggle
---- is supported here.
+--- Zoom the agent's pane: on (`true`), off (`false`), or toggle (`nil`).
 ---@param enabled? boolean
 ---@return boolean handled
 function M:zoom(enabled)
-  if enabled ~= nil or not self.hc_terminal then
+  if not self.hc_terminal then
     return false
   end
   local pane = M.pane_of(self.hc_terminal)
   if not pane then
     return false
   end
-  M.app("pane.zoom", { pane = pane }, { notify = true })
+  local mode = enabled == nil and "toggle" or (enabled and "on" or "off")
+  M.app("pane.zoom", { pane = pane, mode = mode }, { notify = true })
   return true
 end
 
