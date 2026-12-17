@@ -112,6 +112,29 @@ describe("herdr-app backend", function()
     assert.are.same({ terminal = "t2", text = "hello" }, vim.json.decode(cmd[4]))
   end)
 
+  it("passes Neovim's environment on, not its terminal, editor or launch mode", function()
+    local saved = {}
+    local set = { AWS_PROFILE = "dev", CLAUDE_CONFIG_DIR = "/c", HC_SCOPE = "s", OSC7577_TOKEN = "o", KOALA_MODE = "ai", NVIM_LOG_FILE = "/l" }
+    for k, v in pairs(set) do
+      saved[k] = vim.env[k]
+      vim.env[k] = v
+    end
+    local s = setmetatable({ tool = { name = "x", cmd = { "x" }, config = {}, env = {} } }, HerdrApp)
+    local _, env = s:argv()
+    for k, v in pairs(saved) do
+      vim.env[k] = v
+    end
+    assert.are.equal("dev", env.AWS_PROFILE)
+    assert.are.equal("/c", env.CLAUDE_CONFIG_DIR)
+    assert.is_nil(env.HC_SCOPE)
+    assert.is_nil(env.HC_TERMINAL_ID)
+    assert.is_nil(env.OSC7577_TOKEN)
+    assert.is_nil(env.KOALA_MODE)
+    assert.is_nil(env.NVIM_LOG_FILE)
+    assert.are.equal(vim.v.servername, env.NVIM)
+    assert.are.equal(vim.env.PATH, env.PATH)
+  end)
+
   it("wraps the tool in env only to unset a variable", function()
     local s = setmetatable({ tool = { name = "x", cmd = { "x" }, config = {}, env = { FOO = false, BAR = "1" } } }, HerdrApp)
     local argv, env = s:argv()

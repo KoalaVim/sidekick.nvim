@@ -106,15 +106,48 @@ function M:init()
   self.priority = self.external and 10 or 50
 end
 
+-- Neovim's variables an agent does not take: what names Neovim's own terminal (the core gives
+-- the agent's terminal its own `HC_*`), this Neovim and kv's launch mode, and shell or terminal
+-- state.
+local NOT_INHERITED = {
+  "^HC_", "^OSC7577_TOKEN$", "^NVIM", "^VIMRUNTIME$", "^MYVIMRC$", "^KOALA", "^KV_", "^KVIM",
+  "^TERM$", "^TERM_PROGRAM", "^COLORTERM$", "^PWD$", "^OLDPWD$", "^SHLVL$", "^_$", "^LINES$", "^COLUMNS$",
+  "^STARSHIP_", "^__CF_", "^XPC_",
+}
+
+--- Neovim's environment without NOT_INHERITED, as an agent's base: the other backends' agents
+--- inherit Neovim's environment, so `env CLAUDE_CONFIG_DIR=… kv --ai -- claude` reaches claude.
+---@return table<string, string>
+function M.inherited_env()
+  local env = {} ---@type table<string, string>
+  for key, value in pairs(vim.uv.os_environ()) do
+    local skip = false
+    for _, pattern in ipairs(NOT_INHERITED) do
+      if key:find(pattern) then
+        skip = true
+        break
+      end
+    end
+    if not skip then
+      env[key] = value
+    end
+  end
+  return env
+end
+
 --- The agent's argv and env. The core runs argv without a shell, so argv[0] is resolved
 --- here, and herdr-core names the terminal's program after it (which `sessions()` maps
---- back to the tool). The env carries Neovim's PATH and what the tool needs to reach
---- this Neovim. The core can only add variables, so one a tool unsets (`false`) needs
---- an `env -u` wrapper.
+--- back to the tool). The env is Neovim's (inherited_env), its PATH, and what the tool needs
+--- to reach this Neovim. The core can only add variables, so one a tool unsets (`false`)
+--- needs an `env -u` wrapper.
 ---@return string[] argv, table<string, string> env
 function M:argv()
   ---@type table<string, string|false>
-  local env = { NVIM = vim.v.servername, SIDEKICK_NVIM = vim.v.progpath, PATH = vim.env.PATH }
+  local env = vim.tbl_extend(
+    "force",
+    M.inherited_env(),
+    { NVIM = vim.v.servername, SIDEKICK_NVIM = vim.v.progpath, PATH = vim.env.PATH }
+  )
   local editor_proxy = Util.editor_proxy()
   if editor_proxy then
     env.EDITOR = editor_proxy
